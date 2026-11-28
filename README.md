@@ -2,6 +2,13 @@
 
 PostgreSQL 수집·예측과 Nuxt 웹을 유지하고, 자체 Python 배치 서비스가 예약·수동 실행을 관리합니다. Prefect 런타임은 사용하지 않습니다.
 
+## Kubernetes 배포
+
+서버용 Kubernetes 구성과 Compose 데이터 이전·복구 절차는
+[Kubernetes 운영 안내](deploy/kubernetes/README.md)를 참고하세요.
+기존 Compose 구성은 복구·로컬 개발용으로 유지합니다.
+Kubernetes 배치는 데이터 이전 완료 전까지 기본적으로 중지 상태입니다.
+
 ## 구성
 
 - `batch.service`: Compose 내부 관리 API, SQLite 영속 대기열, 단일 실행 worker, 예약 관리.

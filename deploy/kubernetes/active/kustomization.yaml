@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+# 데이터 이전과 기존 스케줄러 중지 확인 후에만 이 overlay를 적용합니다.
+replicas:
+  - name: batch
+    count: 1

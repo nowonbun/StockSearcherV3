@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: stocksearcher
+resources:
+  - namespace.yaml
+  - config.yaml
+  - storage.yaml
+  - postgres.yaml
+  - batch.yaml
+  - gateway.yaml
+  - viewer.yaml
+# 배포 전에 세 이미지의 newTag를 실제로 게시한 sha 태그로 교체합니다.
+images:
+  - name: stocksearcher-batch
+    newName: ghcr.io/nowonbun/stockersearcher_v3-batch
+    newTag: replace-me
+  - name: stocksearcher-viewer
+    newName: ghcr.io/nowonbun/stockersearcher_v3-viewer
+    newTag: replace-me
+  - name: stocksearcher-postgres
+    newName: ghcr.io/nowonbun/stockersearcher_v3-postgres
+    newTag: replace-me

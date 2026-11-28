@@ -23,7 +23,7 @@
 - `volRatio = V[t] / mean(V[t-20:t])`. 분모는 t 이전 20봉이며 **당일 거래량을 포함하지 않는다**. 분모가 0이면 계산 불가다.
 - `r5 = C[t]/C[t-5]-1`, `r20 = C[t]/C[t-20]-1`.
 - 일목·밴드·평균 거래량의 비교를 위해 필요한 이전 시점 값까지 확보한다. 최소 유효 120봉, 기본 조회 180봉이다. 부동소수점 계산 후 표시할 때만 반올림한다.
-- 거래대금은 해당 날짜의 원자료 `transamnt`가 있으면 사용한다. 없으면 `C[t]*V[t]`를 **종가×거래량 근사 거래대금**으로 명시한다. 실제 거래대금과 동일하다고 표현하지 않는다.
+- 거래대금은 필드명보다 산식을 확인한다. 현재 분리 뷰의 `transamnt`는 `C[t]*V[t]`이므로 **종가×거래량 근사 거래대금**으로 표시한다. 공식 실제 거래대금이 따로 확인된 경우만 실제 값으로 구분한다.
 
 ## 필수 통과 조건
 
@@ -86,5 +86,5 @@
 - [Fidelity: 일목균형표](https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/Ichimoku-Cloud): 구름·전환선·기준선의 기본 개념과 기간 참고.
 - [TradingView: 일목균형표](https://www.tradingview.com/support/solutions/43000589152-ichimoku-cloud/): 선행·후행 표시 방향과 가격/구름 추세 해석 참고. 이 프로젝트의 배열 이동은 위에 적힌 26봉 규약을 적용한다.
 - [Fidelity: 볼린저밴드](https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/bollinger-bands): 이동평균·표준편차 기반 밴드 개념 참고. 이 스킬의 60·1 설정 및 표본 표준편차는 프로젝트 구현을 따른다.
-- 로컬 근거: `D:/work/StockerSearcher_v3/src/dataset/split_dataset.py`의 `_indicator_rows`, `D:/work/StockerSearcher_v3/src/mcp_server.py`, `D:/work/StockerSearcher_v3/src/viewer/server/utils/stock-api.ts`.
+- 로컬 근거: `D:/work/StockSearcherV3/src/dataset/split_dataset.py`의 `_indicator_rows`, `D:/work/StockSearcherV3/src/mcp_server.py`, `D:/work/StockSearcherV3/src/viewer/server/utils/stock-api.ts`.
 - 위 자료는 이 스킬의 1.3배 거래량, 5봉 초입, 12%·25% 과열, 위험 분류 또는 정합성 점수의 수익성을 뒷받침하는 백테스트가 아니다. 전략 성과, 실제 MCP 데이터 분석, 실운영 추천 결과는 **검증되지 않음**이다.

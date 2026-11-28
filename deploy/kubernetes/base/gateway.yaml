@@ -1,0 +1,112 @@
+# 감사 SQLite를 읽는 관리 웹과 기록하는 MCP를 같은 노드/Pod에 배치합니다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: batch-web
+spec:
+  selector:
+    app: gateway
+  ports:
+    - port: 8002
+      targetPort: 8002
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp
+spec:
+  selector:
+    app: gateway
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: mcp
+          image: stocksearcher-batch
+          command: [python, -m, mcp_server]
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: stock-db
+            - configMapRef:
+                name: gateway-config
+          env:
+            - name: STOCK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stocksearcher-secrets
+                  key: STOCK_DB_PASSWORD
+          volumeMounts:
+            - name: mcp-audit
+              mountPath: /var/lib/stock-mcp
+          startupProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+        - name: batch-web
+          image: stocksearcher-batch
+          command: [python, -m, batch.web]
+          ports:
+            - containerPort: 8002
+          envFrom:
+            - configMapRef:
+                name: gateway-config
+          volumeMounts:
+            - name: mcp-audit
+              mountPath: /var/lib/stock-mcp
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: mcp-audit
+          persistentVolumeClaim:
+            claimName: mcp-audit

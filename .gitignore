@@ -1,4 +1,9 @@
 .env
+.env.server
+.env.kubernetes
+deploy/kubernetes/secrets.env
+deploy/kubernetes/rendered*.yaml
+deploy/kubernetes/rendered*.json
 logs/
 data/
 plugins/

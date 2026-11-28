@@ -66,6 +66,22 @@ class ViewerStaticContractTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, text)
 
+    def test_split_views_append_ichimoku_without_dropping_existing_views(self) -> None:
+        sql = (VIEWER_ROOT.parent / "database/migration/20260731_create_split_compatibility_views.sql").read_text(encoding="utf-8")
+        self.assertNotIn("DROP VIEW", sql.upper())
+        expected = ["o.code", "o.date", "o.open", "o.high", "o.low", "o.close", "o.volume",
+                    "(o.close::numeric * o.volume::numeric) AS transamnt",
+                    *[f'i."{period}mvavg"' for period in (5, 20, 50, 60, 120, 240)],
+                    "i.bollinger_upper_60_1 AS upperband60_1", "i.bollinger_lower_60_1 AS lowerband60_1",
+                    "i.bollinger_lower_60_3 AS lowerband60_3", "o.create_date", "o.update_date",
+                    *[f"i.ichimoku_{name}" for name in ("conversion", "base", "span_a", "span_b", "lagging")]]
+        for suffix in ("kr", "jp", "week_kr", "week_jp"):
+            with self.subTest(suffix=suffix):
+                block = sql.split(f"CREATE OR REPLACE VIEW stock_data_split_{suffix} AS", 1)[1].split(";", 1)[0]
+                projection, source = block.strip().removeprefix("SELECT ").split("FROM", 1)
+                self.assertEqual([item.strip() for item in projection.split(",")], expected)
+                self.assertEqual(source.strip(), f"stock_ohlcv_{suffix} o JOIN stock_indicator_{suffix} i USING (code, date)")
+
     def test_viewer_normalizes_the_optional_text_filter_before_trimming(self) -> None:
         text = (VIEWER_ROOT / "app.vue").read_text(encoding="utf-8")
         self.assertIn("String(form.query ?? '').trim()", text)

@@ -1,0 +1,31 @@
+# 데이터 이전 전용입니다. kustomization에는 포함되지 않습니다.
+# image를 kustomization의 실제 batch 이미지 전체 주소로 교체합니다.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: volume-seed
+  namespace: stocksearcher
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: seed
+      image: ghcr.io/nowonbun/stockersearcher_v3-batch:replace-me
+      command: [sleep, "86400"]
+      volumeMounts:
+        - name: batch-state
+          mountPath: /seed/batch-state
+        - name: stock-data
+          mountPath: /seed/stock-data
+        - name: models
+          mountPath: /seed/models
+  volumes:
+    - name: batch-state
+      persistentVolumeClaim:
+        claimName: batch-state
+    - name: stock-data
+      persistentVolumeClaim:
+        claimName: stock-data
+    - name: models
+      persistentVolumeClaim:
+        claimName: models

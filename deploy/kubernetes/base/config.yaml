@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stock-db
+data:
+  STOCK_DB_HOST: postgres
+  STOCK_DB_PORT: "5432"
+  STOCK_DB_NAME: stock
+  STOCK_DB_USER: stock_app
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: batch-config
+data:
+  TZ: Asia/Seoul
+  CHROME_BIN: /usr/bin/chromium
+  CHROMEDRIVER_PATH: /usr/bin/chromedriver
+  OUTPUT_DIR: /opt/stock-data
+  STOCK_START_DATE: "2023-01-01"
+  STOCK_END_DATE: "2099-12-31"
+  STOCK_PERIOD: "3"
+  PYTHONUNBUFFERED: "1"
+  BATCH_SOURCE_DIR: /opt/stocksearcher
+  BATCH_STATE_DIR: /var/lib/stock-batch
+  BATCH_LOG_DIR: /var/lib/stock-batch/logs
+  BATCH_TASK_TIMEOUT_SECONDS: "7200"
+  BATCH_SCHEDULE_MODE: collect
+  BATCH_SCHEDULE_JP: "0 12,18 * * 1-5"
+  BATCH_SCHEDULE_KR: "0 14,20 * * 1-5"
+  BATCH_MAX_SCHEDULE_DELAY_SECONDS: "300"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+data:
+  BATCH_API_URL: http://batch:8001
+  MCP_HOST: "0.0.0.0"
+  MCP_PORT: "8000"
+  MCP_ALLOWED_HOSTS: "localhost:8000,127.0.0.1:8000,mcp:8000,mcp.stocksearcher.svc.cluster.local:8000"
+  MCP_AUDIT_DB: /var/lib/stock-mcp/mcp_usage.sqlite3
+  MCP_AUDIT_RETENTION_DAYS: "90"

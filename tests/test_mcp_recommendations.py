@@ -28,6 +28,17 @@ class RecommendationTests(unittest.TestCase):
                         rows.assert_called_once_with(expected, params)
                         self.assertEqual(result, fixture)
 
+    def test_history_preserves_ichimoku_values_and_nulls_from_views(self):
+        for market, code in (("KR", "005930"), ("JP", "9432")):
+            for history in (server.stock_data, server.stock_data_week):
+                for value in (None, 1465):
+                    with self.subTest(market=market, history=history.__name__, value=value):
+                        fixture = [{"code": code, "date": "2026-11-17", "close": 1500,
+                                    **{f"ichimoku_{name}": value for name in
+                                       ("conversion", "base", "span_a", "span_b", "lagging")}}]
+                        with patch.object(server, "_rows", return_value=fixture):
+                            self.assertEqual(history(market, code, limit=1), fixture)
+
     def test_ntt_history_and_recommendation_read_the_same_split_date_fixture(self):
         fixture = {"date": "2026-10-23", "code": "9432", "name": "ＮＴＴ", "close": 175,
                    "band": 173, "ma60": 170, "transAmnt": 43389920000, "ratio": Decimal("1.01156")}
@@ -60,7 +71,7 @@ class RecommendationTests(unittest.TestCase):
 
     def test_registered_tools_replace_predictions_only(self):
         names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(names, {"readme", "usage", "list_stocks", "stock_data", "stock_data_week", "recommend_stocks"})
+        self.assertEqual(names, {"readme", "usage", "list_stocks", "stock_data", "stock_data_week", "recommend_stocks", "scan_volume_trends", "stock_technicals"})
 
     def test_readme_is_self_contained_and_never_connects_to_db(self):
         with patch.object(server, "_rows") as rows, patch.object(server.psycopg, "connect") as connect:
@@ -91,6 +102,27 @@ class RecommendationTests(unittest.TestCase):
         self.assertIn("date", recommendation["parameters"]["properties"])
         self.assertEqual(recommendation["examples"][0]["date"], "2026-10-23")
         self.assertIn("두 번째", result["notes"]["recommend_stocks"])
+
+    def test_help_documents_ichimoku_fields_alignment_and_lookahead_without_db(self):
+        with patch.object(server, "_rows") as rows, patch.object(server.psycopg, "connect") as connect:
+            readme = server.readme()
+            usage = asyncio.run(server.usage())
+            daily = asyncio.run(server.usage("stock_data"))
+            weekly = asyncio.run(server.usage("stock_data_week"))
+        rows.assert_not_called()
+        connect.assert_not_called()
+        for term in ("이동평균", "볼린저", "일목"):
+            self.assertIn(term, readme["purpose"])
+        for result, name in ((daily, "stock_data"), (weekly, "stock_data_week")):
+            self.assertIn("일목", result["tools"][name]["description"])
+            self.assertIn("일목", result["notes"][name])
+            text = result["notes"]["ichimoku"]
+            for field in ("conversion", "base", "span_a", "span_b", "lagging"):
+                self.assertIn(f"ichimoku_{field}", text)
+            for term in ("9", "26", "52", "일봉", "주봉", "null", "미래", "반올림"):
+                self.assertIn(term, text)
+        self.assertIn("볼린저", usage["notes"]["recommend_stocks"])
+        self.assertIn("일목", readme["limitations"])
 
     def test_usage_selects_one_tool_and_rejects_unknown_tool(self):
         result = asyncio.run(server.usage("recommend_stocks"))
@@ -169,6 +201,130 @@ class RecommendationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     server.recommend_stocks(**kwargs)
                 rows.assert_not_called()
+
+
+class VolumeResearchTests(unittest.TestCase):
+    @staticmethod
+    def history(count=300):
+        start = dt.date(2025, 1, 1)
+        return [{"date": (start + dt.timedelta(days=i)).isoformat(),
+                 "open": 100 + i, "high": 102 + i, "low": 99 + i,
+                 "close": 101 + i, "volume": 100 if i < count-1 else 200}
+                for i in range(count)]
+
+    def test_metrics_exclude_current_volume_and_future_rows(self):
+        import stock_technicals as technicals
+        history = self.history()
+        date = history[-1]["date"]
+        result = technicals.calculate(history[::-1], date)
+        self.assertEqual(result["history_count"], 300)
+        self.assertEqual(result["volume"]["prior20_mean"], 100)
+        self.assertEqual(result["volume"]["rvol20"], 2)
+        self.assertEqual(result["volume"]["recent5_vs_previous5"], 1.2)
+        self.assertEqual(result["volume"]["rising_volume_days5"], 1)
+        self.assertAlmostEqual(result["sma"]["240"], 280.5)
+        self.assertAlmostEqual(result["atr14_sma"], 3)
+        # 현재 구름은 26봉 전 52봉의 고저 중간값이다.
+        self.assertEqual(result["ichimoku"]["span_b"], 348)
+        future = dict(history[-1], date="2030-01-01", close=999999)
+        self.assertEqual(technicals.calculate(history + [future], date), result)
+
+    def test_metrics_insufficient_zero_invalid_and_duplicate_data(self):
+        import stock_technicals as technicals
+        history = self.history(20)
+        result = technicals.calculate(history, history[-1]["date"])
+        self.assertIsNone(result["volume"]["rvol20"])
+        self.assertIsNone(result["sma"]["240"])
+        self.assertIsNone(result["observations"]["medium_alignment"])
+        for row in history:
+            row["volume"] = 0
+        self.assertIsNone(technicals.calculate(history, history[-1]["date"])["volume"]["recent5_vs_previous5"])
+        for field, value in (("close", None), ("high", 1), ("volume", -1), ("low", float("nan"))):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                technicals.calculate([dict(history[-1], **{field: value})], history[-1]["date"])
+        with self.assertRaises(ValueError):
+            technicals.calculate(history + [history[-1]], history[-1]["date"])
+
+    def test_metric_warmup_boundaries_and_no_future_lagging_field(self):
+        import stock_technicals as technicals
+        import statistics
+        for count in (9, 20, 21, 51, 52, 59, 60, 77, 78, 239, 240, 244, 245):
+            with self.subTest(count=count):
+                history = self.history(count)
+                result = technicals.calculate(history, history[-1]["date"])
+                self.assertEqual(result["volume"]["rvol20"] is not None, count >= 21)
+                self.assertEqual(result["ichimoku"]["span_a"] is not None, count >= 52)
+                self.assertEqual(result["ichimoku"]["span_b"] is not None, count >= 78)
+                self.assertEqual(result["sma"]["240"] is not None, count >= 240)
+                self.assertEqual(result["sma_change5"]["240"] is not None, count >= 245)
+                self.assertNotIn("lagging", result["ichimoku"])
+                if count >= 60:
+                    self.assertAlmostEqual(result["bollinger60"]["sigma"], statistics.stdev(range(60)))
+
+    def test_research_database_transaction_has_read_only_timeout_and_normalization(self):
+        with patch.object(server, "_db_config", return_value={}), patch.object(server.psycopg, "connect") as connect:
+            cursor = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchall.return_value = [{"date": dt.date(2026, 11, 20), "close": Decimal("10.5")}]
+            result = server._research_rows("SELECT close WHERE code = %s", ("A",))
+        connect.assert_called_once_with(row_factory=server.dict_row, connect_timeout=5)
+        self.assertEqual(cursor.execute.call_args_list[0].args, ("SET TRANSACTION READ ONLY",))
+        self.assertEqual(cursor.execute.call_args_list[1].args, ("SET LOCAL statement_timeout = '15s'",))
+        self.assertEqual(cursor.execute.call_args_list[2].args, ("SELECT close WHERE code = %s", ("A",)))
+        self.assertEqual(result, [{"date": "2026-11-20", "close": 10.5}])
+
+    def test_scan_empty_coverage_and_invalid_candidate_are_not_hidden(self):
+        record = {"listed_count": 2, "with_date_count": 0, "history_ready_count": 0,
+                  "eligible_count": 0, "candidates": []}
+        with patch.object(server, "_research_rows", return_value=[record]):
+            result = server.scan_volume_trends("KR", "2026-11-20")
+        self.assertEqual(result["coverage"]["without_date_count"], 2)
+        self.assertEqual(result["rows"], [])
+        history = self.history()
+        history[0]["close"] = None
+        record.update(with_date_count=2, history_ready_count=2, eligible_count=2,
+                      candidates=[{"code": "A", "history": history}, {"code": "B", "history": self.history()}])
+        with patch.object(server, "_research_rows", return_value=[record]):
+            result = server.scan_volume_trends("KR", "2025-10-27")
+        self.assertEqual(result["coverage"]["calculation_failed_count"], 1)
+        self.assertEqual(result["rows"][0]["technicals"]["status"], "invalid_data")
+        self.assertEqual(result["rows"][1]["technicals"]["status"], "ok")
+
+    def test_scan_bounded_query_and_coverage_for_both_markets(self):
+        for market in ("KR", "JP"):
+            fixture = {"listed_count": 100, "with_date_count": 90, "history_ready_count": 80,
+                       "eligible_count": 30, "candidates": [{"code": "A", "name": "가", "rvol20": 2,
+                       "turnover_approx": 1e10, "history": self.history()}]}
+            with patch.object(server, "_research_rows", return_value=[fixture]) as rows:
+                result = server.scan_volume_trends(market, "2025-10-27", limit=20)
+            query, params = rows.call_args.args
+            self.assertIn(f"stock_ohlcv_{market.lower()}", query)
+            self.assertNotIn("stock_data_split", query)
+            self.assertIn("LIMIT 21", query)
+            self.assertIn("LIMIT 300", query)
+            self.assertIn("date <= %s", query)
+            self.assertIn("ORDER BY rvol20 DESC, turnover_approx DESC, code", query)
+            self.assertEqual(params, ("2025-10-27", "2025-10-27", 1e9 if market == "KR" else 5e8, 20, "2025-10-27"))
+            self.assertEqual(result["coverage"]["unselected_eligible_count"], 29)
+            self.assertEqual(result["coverage"]["without_date_count"], 10)
+            self.assertEqual(result["rows"][0]["technicals"]["volume"]["rvol20"], 2)
+            self.assertNotIn("history", result["rows"][0])
+
+    def test_research_validation_empty_and_error_no_retry(self):
+        for kwargs in ({"market": "US"}, {"date": "20251027"}, {"date": "2025-02-30"},
+                       {"limit": 0}, {"limit": 51}, {"limit": True}):
+            args = {"market": "KR", "date": "2025-10-27", **kwargs}
+            with patch.object(server, "_research_rows") as rows, self.assertRaises(ValueError):
+                server.scan_volume_trends(**args)
+            rows.assert_not_called()
+        with patch.object(server, "_research_rows", return_value=[]) as rows:
+            result = server.stock_technicals("KR", "005930", "2025-10-27")
+        self.assertEqual(result["status"], "no_data")
+        self.assertIn("LIMIT 300", rows.call_args.args[0])
+        self.assertEqual(rows.call_args.args[1], ("005930", "2025-10-27"))
+        with patch.object(server, "_research_rows", side_effect=RuntimeError("timeout")) as rows:
+            with self.assertRaisesRegex(RuntimeError, "timeout"):
+                server.scan_volume_trends("KR", "2025-10-27")
+        self.assertEqual(rows.call_count, 1)
 
 
 if __name__ == "__main__":
